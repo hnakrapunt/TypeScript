@@ -3662,29 +3662,11 @@ export function createTypeChecker(host: TypeCheckerHost): TypeChecker {
         }
     }
 
-    /**
-     * Returns true if the import or export declaration has a `const: true` attribute.
-     * This is used for JSON modules to preserve literal types instead of widening them.
-     * Example: import data from "./data.json" with { type: "json", const: true };
-     */
     function hasConstImportAttribute(node: ImportDeclaration | ExportDeclaration | JSDocImportTag): boolean {
-        const attributes = node.attributes;
-        if (!attributes) {
-            return false;
-        }
-        for (const attr of attributes.elements) {
-            const name = getNameFromImportAttribute(attr);
-            if (name === "const") {
-                // Support both `const: true` (boolean literal) and `const: "true"` (string literal)
-                if (attr.value.kind === SyntaxKind.TrueKeyword) {
-                    return true;
-                }
-                if (isStringLiteral(attr.value) && attr.value.text === "true") {
-                    return true;
-                }
-            }
-        }
-        return false;
+        return !!node.attributes && node.attributes.elements.some(attr =>
+            getNameFromImportAttribute(attr) === "const" &&
+            (attr.value.kind === SyntaxKind.TrueKeyword || (isStringLiteral(attr.value) && attr.value.text === "true")),
+        );
     }
 
     function getDeclarationOfAliasSymbol(symbol: Symbol): Declaration | undefined {
@@ -12878,12 +12860,6 @@ export function createTypeChecker(host: TypeCheckerHost): TypeChecker {
             const exportSymbol = aliasDeclaration && getTargetOfAliasDeclaration(aliasDeclaration, /*dontRecursivelyResolve*/ true);
             const declaredType = firstDefined(exportSymbol?.declarations, d => isExportAssignment(d) ? tryGetTypeFromEffectiveTypeNode(d) : undefined);
 
-            // Check if this is a JSON import with const: true attribute
-            const importDeclaration = aliasDeclaration && getAnyImportSyntax(aliasDeclaration);
-            const hasConstAttribute = importDeclaration && (isImportDeclaration(importDeclaration) || isJSDocImportTag(importDeclaration)) && hasConstImportAttribute(importDeclaration);
-            const targetFile = targetSymbol && getSourceFileOfModule(targetSymbol);
-            const isJsonModule = targetFile && isJsonSourceFile(targetFile);
-
             // It only makes sense to get the type of a value symbol. If the result of resolving
             // the alias is not a value, then it has no type. To get the type associated with a
             // type symbol, call getDeclaredTypeOfSymbol.
@@ -12900,7 +12876,10 @@ export function createTypeChecker(host: TypeCheckerHost): TypeChecker {
             }
             else if (getSymbolFlags(targetSymbol) & SymbolFlags.Value) {
                 // For JSON modules with const: true attribute, use non-widened literal types
-                if (hasConstAttribute && isJsonModule && targetFile.statements.length) {
+                const importDeclaration = aliasDeclaration && getAnyImportSyntax(aliasDeclaration);
+                const hasConstAttribute = importDeclaration && (isImportDeclaration(importDeclaration) || isJSDocImportTag(importDeclaration)) && hasConstImportAttribute(importDeclaration);
+                const targetFile = hasConstAttribute ? getSourceFileOfModule(targetSymbol) : undefined;
+                if (hasConstAttribute && targetFile && isJsonSourceFile(targetFile) && targetFile.statements.length) {
                     const savedInConstImportContext = inConstImportContext;
                     inConstImportContext = true;
                     links.type ??= getRegularTypeOfLiteralType(checkExpression(targetFile.statements[0].expression));
